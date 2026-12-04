@@ -1,33 +1,18 @@
 import sympy as sp
 from scipy.integrate import solve_ivp
 import numpy as np
+import matplotlib.pyplot as plt
 
+#symbols
 x, y, u = sp.symbols("x y u")
 
+
+#symbolic funcs and jacobian
 f = u*x + y -x**2      # xdot
 g = -x + u*y + 2*x**2  # ydot
 J = sp.Matrix([[sp.diff(f,x),sp.diff(f,y)],[sp.diff(g,x),sp.diff(g,y)]])
 
-FPs = sp.solve([f,g],x,y,dict=True)
-FPs_eigenvals    = []
-FPs_eigenvectors = []
-
-#For FPs find eigenvalues (and eigenvectors) then print and save them
-for FP in FPs:
-    J_at_FP = J.subs(FP)
-    eigenvals = list(J_at_FP.eigenvals().keys())
-    eigenvals = [sp.simplify(eigenvals[0]),sp.simplify(eigenvals[1])]
-    FPs_eigenvals.append(eigenvals)
-    print(f"\nFP ({FP[x]},{FP[y]}) has eigenvalues\nlambda1 = {eigenvals[0]}\nlambda2 = {eigenvals[1]}\n")
-
-    #Also save eigenvectors for later
-    eigenvectors = J_at_FP.eigenvects()
-    FPs_eigenvectors.append([eigenvectors[0][2][0], eigenvectors[1][2][0]]) #just eigenvec, eigvalue (0) or multiplicity (1) so take (2). Also unpack list of single eigenvector with [0]
-
-# So FP 1 spiral, FP 2 could be saddle 
-FP2_eigs = FPs_eigenvals[1]
-u_c = sp.solve([FP2_eigs[0],g],x,y,dict=True)
-
+#numeric funcs
 fn = sp.lambdify((x,y,u),f)
 gn = sp.lambdify((x,y,u),g)
 
@@ -36,41 +21,182 @@ def numerical_system(t,z,u):
     yt = z[1]
     return [fn(xt,yt,u),gn(xt,yt,u)]
 
-uvals = np.arange(0,1,0.01)
-end_time = 1000
 
-epsilon = 1e-3
-FP2_eigvects = FPs_eigenvectors[1]
+#Find FPs and set numeric funcs for them
+FPs = sp.solve([f,g],x,y,dict=True)
+def FP0_numeric_func(u):
+    return [0,0]
 
+FP1_x = sp.lambdify(u,FPs[1][x])
+FP1_y = sp.lambdify(u,FPs[1][y])
+def FP1_numeric_func(u):
+    return [float(FP1_x(u)),float(FP1_y(u))]
+
+#find eigvals and eigvects
+FPs_eigenvals    = []
+FPs_eigenvectors = []
+for FP in FPs:
+    J_at_FP = J.subs(FP)
+    eig_tuple = J_at_FP.eigenvects() #eigvalue (0) or multiplicity (1) so take (2).
+
+    #Find, save and print eigenvalues
+    eigenvals = [sp.simplify(eig_tuple[0][0]),
+                 sp.simplify(eig_tuple[1][0])]
+    FPs_eigenvals.append(eigenvals)
+    print(f"\nFP ({FP[x]},{FP[y]}) has eigenvalues\nlambda1 = {eigenvals[0]}\nlambda2 = {eigenvals[1]}\n")
+
+    #Also find and save eigenvectors
+    eigenvectors = [sp.simplify(eig_tuple[0][2][0]),
+                    sp.simplify(eig_tuple[1][2][0])] #unpack list of single eigenvector with [0]
+    FPs_eigenvectors.append(eigenvectors)
+
+# So FP 1 spiral/center, FP 2 could be saddle 
+# also first eig is the unstable direction, second is the stable direction
+eigenvals  = FPs_eigenvals[1]
+eigenvects = FPs_eigenvectors[1]
+
+'''
+# We see that one eig is 'always' negative and one positive (from this)
+urange = np.linspace(-1,2,100)
+l0 = sp.lambdify(u,eigenvals[0], modules='numpy')
+l1 = sp.lambdify(u,eigenvals[1], modules='numpy')
+
+plt.plot(urange,l0(urange),color="red")
+plt.plot(urange,l1(urange),color="blue")
+plt.grid()
+plt.show()
+'''
+if eigenvals[0].subs(u,0.1).evalf() > 0:
+    unstable_index = 0
+    stable_index = 1
+else:
+    unstable_index = 1
+    stable_index = 0
+
+#Started at larger range worked downwards
+uvals = np.arange(0.0658,0.0662,0.00001)
+end_time = 13
+tolerence = 1e-5
+
+#setting symbolic ICs, the correct directions are these since (0,0) is on the left
 FP2 = sp.Matrix([FPs[1][x], FPs[1][y]])
-initial_conditon_stable   = FP2 - epsilon*FP2_eigvects[0]
+epsilon = 1e-3
+initial_conditon_unstable_m   = FP2 - 1e-2*eigenvects[unstable_index]
+#initial_conditon_stable_m     = FP2 - epsilon*eigenvects[stable_index]
+#initial_conditon_unstable_p   = FP2 + epsilon*eigenvects[unstable_index]
+initial_conditon_stable_p     = FP2 + epsilon*eigenvects[stable_index]
 
-condition = False
-tolerence = 1e-6
+minimum_dist = 1000
+minimum_u = 0
 for i in range(len(uvals)):
-    y0_forward = np.array(
-        initial_conditon_stable.subs(u, uvals[i]),
-        dtype=float
-        ).flatten()
+    #convert ICs to numpy for solve_ivp
+    y0_unstable_m = np.array(initial_conditon_unstable_m.subs(u, uvals[i]),
+                           dtype=float).flatten()
+    y0_stable_p   = np.array(initial_conditon_stable_p.subs(u, uvals[i]),
+                           dtype=float).flatten()
 
-    sol_forward  = solve_ivp(numerical_system,
-                             t_span=[0,-end_time],
-                             y0 = y0_forward,
-                             atol=tolerence,
-                             args=(uvals[i],))
+    sol_backward_p  = solve_ivp(numerical_system,
+                              t_span=[0,-end_time],
+                              y0 = y0_stable_p,
+                              rtol=tolerence,
+                              args=(uvals[i],))
+    
+
+    stable_trajectory_p   = sol_backward_p.y.T
+    distances = [np.linalg.norm(pi-y0_unstable_m) for pi in stable_trajectory_p]
+    new_dist = min(distances)
+    if new_dist < minimum_dist:
+        minimum_dist = new_dist
+        minimum_u = uvals[i]
+        kept_homoclinic_trajectory = stable_trajectory_p
+
+rounding_precision = 3
+u_crit = round(minimum_u, ndigits=rounding_precision)
+print(f"{u_crit} achieves the minimum distance!")
 
 
-    stable_manifold   = sol_forward.y
 
-    dists = []
-    for j in range(stable_manifold.shape[1]):
-        coordinate = stable_manifold[:,j]
-        dist = np.linalg.norm(np.array(FP2.subs(u, uvals[i]),dtype=float) - coordinate)
-        dists.append(dist)
+#b)
+x_lower, x_upper = (-1,1)
+y_lower, y_upper = (-1,1)
 
-    min_dist = np.min(dists)
-    if min_dist < epsilon *0.99:
-        print("succes")
-        print(uvals[i],min_dist)
-        break
-    print(uvals[i],min_dist)
+
+u_values = (round(-u_crit*2, ndigits=rounding_precision), 
+            0,
+            round(u_crit/2, ndigits=rounding_precision), 
+            u_crit, 
+            round(u_crit*3, ndigits=rounding_precision))
+len_u_values = len(u_values)
+FP0_labels = ["Stable Spiral FP",
+              "Linear Center FP/Hopf bif",
+              "Unstable Spiral FP",
+              "Unstable Spiral FP",
+              "Unstable Spiral FP"]
+FP1_labels = ["Saddle-node FP"]*len_u_values
+
+N = 10
+x_values = np.linspace(x_lower,x_upper,N)
+y_values = np.linspace(y_lower,y_upper,N)
+
+ICs = [[xi,yi] 
+       for xi in x_values
+       for yi in y_values]
+
+tolerence = 1e-4
+end_time = 12
+
+def exit_box(t, z, *args):
+    box = 4
+    return min(
+        z[0] + box,
+        box - z[0],
+        z[1] + box,
+        box - z[1]
+    )
+exit_box.terminal = True
+exit_box.direction = -1
+
+
+
+fig, axs = plt.subplots(2,3,figsize=(2*5,3*5))
+for i in range(len_u_values):
+    c1 = i // 3
+    c2 = i % 3
+    for ic in ICs:
+        solution  = solve_ivp(numerical_system,
+                              t_span=[0,end_time],
+                              y0 = ic,
+                              rtol=tolerence,
+                              args=(u_values[i],),
+                              events=exit_box)
+
+        trajectory = solution.y.T
+        axs[c1,c2].plot(trajectory[:,0],trajectory[:,1],color="gray")
+
+    if i == 2: # Plot lc
+        solution  = solve_ivp(numerical_system,
+                              t_span=[0,100],
+                              y0 = [0,0.3],
+                              rtol=tolerence,
+                              args=(u_values[i],),
+                              events=exit_box)
+
+        trajectory = solution.y.T
+        axs[c1,c2].plot(trajectory[:,0],trajectory[:,1],color="Blue",label="Limit cycle")
+
+    axs[c1,c2].set_xlabel('x')
+    axs[c1,c2].set_ylabel('y')
+    axs[c1,c2].grid()      
+    axs[c1,c2].set_title(f"mu = {u_values[i]}")
+    axs[c1,c2].set_xlim(x_lower,x_upper)
+    axs[c1,c2].set_ylim(y_lower,y_upper)
+    axs[c1,c2].set_aspect('equal', adjustable='box')
+    axs[c1,c2].scatter(FP0_numeric_func(u_values[i])[0],FP0_numeric_func(u_values[i])[1],color="red",marker="o",label=FP0_labels[i])
+    axs[c1,c2].scatter(FP1_numeric_func(u_values[i])[0],FP1_numeric_func(u_values[i])[1],color="red",marker="o",label=FP1_labels[i])
+    if (c1,c2) == (1,0):
+        axs[c1,c2].plot(kept_homoclinic_trajectory[:,0],kept_homoclinic_trajectory[:,1],color="blue",label="Homoclinic Orbit")     
+    axs[c1,c2].legend()
+
+
+fig.suptitle("Phase plots for many mu cases")
+plt.show()
