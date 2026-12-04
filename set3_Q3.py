@@ -2,6 +2,8 @@ import sympy as sp
 from scipy.integrate import solve_ivp
 import numpy as np
 import matplotlib.pyplot as plt
+from scipy.signal import find_peaks
+from scipy.stats import linregress
 
 #symbols
 x, y, u = sp.symbols("x y u")
@@ -143,7 +145,7 @@ ICs = [[xi,yi]
        for yi in y_values]
 
 tolerence = 1e-4
-end_time = 12
+end_time = 50
 
 def exit_box(t, z, *args):
     box = 4
@@ -158,7 +160,11 @@ exit_box.direction = -1
 
 
 
-fig, axs = plt.subplots(2,3,figsize=(2*5,3*5))
+fig, axs = plt.subplots(
+    2, 3,
+    figsize=(12, 7),
+    constrained_layout=True
+)
 for i in range(len_u_values):
     c1 = i // 3
     c2 = i % 3
@@ -176,7 +182,7 @@ for i in range(len_u_values):
     if i == 2: # Plot lc
         solution  = solve_ivp(numerical_system,
                               t_span=[0,100],
-                              y0 = [0,0.3],
+                              y0 = [0,0.27],
                               rtol=tolerence,
                               args=(u_values[i],),
                               events=exit_box)
@@ -197,6 +203,74 @@ for i in range(len_u_values):
         axs[c1,c2].plot(kept_homoclinic_trajectory[:,0],kept_homoclinic_trajectory[:,1],color="blue",label="Homoclinic Orbit")     
     axs[c1,c2].legend()
 
-
+axs[1,2].set_aspect('equal', adjustable='box')
 fig.suptitle("Phase plots for many mu cases")
+plt.show()
+
+
+
+
+#e)
+N=100
+
+#Numerically find t1s and convert to gamma
+t0s = []
+gamma = []
+u_fitvals = np.linspace(u_crit*0.995,u_crit*0.999,N)
+for ux in u_fitvals:
+    solution  = solve_ivp(numerical_system,
+                              t_span=[0,100],
+                              y0 = [0.1,0.1],
+                              rtol=1e-9,
+                              args=(ux,),
+                              events=exit_box)
+    times = solution.t
+    trajectory = solution.y.T
+
+    cut_index = int(0.6*len(times))
+    times_LC      = times[cut_index:]
+    trajectory_LC = trajectory[cut_index:]
+
+    peaks, _ = find_peaks(trajectory_LC[:, 0])
+
+    peak_times = times_LC[peaks]
+
+    periods = np.diff(peak_times)
+
+    if len(periods) > 0:
+        t0 = np.mean(periods)
+    else:
+        t0 = None
+    t0s.append(t0)
+
+    #print(float(eigenvals[1].subs(u, ux).evalf()*t0))
+    gamma.append(np.exp(-float(eigenvals[1].subs(u, ux).evalf()*t0)))
+    '''
+    plt.plot(trajectory_LC[:,0],trajectory_LC[:,1],color="gray")
+    plt.scatter(FP0_numeric_func(ux)[0],FP0_numeric_func(ux)[1],color="red",marker="o")
+    plt.scatter(FP1_numeric_func(ux)[0],FP1_numeric_func(ux)[1],color="blue",marker="o")
+    plt.show()
+    '''
+#Linear fit to 'ln gam   equiv   a ln(abs(u-u_c)) + lnA
+
+X = np.log(np.abs(u_crit- u_fitvals))
+Y = np.log(gamma)
+
+fit = linregress(X, Y)
+
+a = fit.slope
+A = np.exp(fit.intercept)
+print(A)
+print(f"Fitted value for a={round(a,4)}")
+
+Tmu = []
+for ux in u_fitvals:
+    neg_ln_gamma = -np.log(A)+a*np.log(1/np.abs(ux-u_crit))
+    Tmu.append(neg_ln_gamma / float(eigenvals[1].subs(u, ux).evalf()))
+
+plt.plot(u_fitvals - u_crit,Tmu,label="Fitted line")
+plt.plot(u_fitvals - u_crit,t0s,label="Observed times")
+plt.xlabel("u - u_crit")
+plt.ylabel("T")
+plt.title("Plot of fitted vs observed times")
 plt.show()
